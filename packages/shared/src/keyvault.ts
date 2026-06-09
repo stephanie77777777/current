@@ -97,14 +97,21 @@ export async function getServiceFusionSecrets(): Promise<ServiceFusionSecrets> {
     return secrets;
   }
 
-  // Helper to try a list of secret names in order, then fallback to env
+  // Helper to try a list of secret names in order, then fallback to env.
+  // Distinguishes a genuine "secret not found" (fine — try the next name) from a
+  // vault auth/read failure (NOT fine — remember it so we can fail closed below).
+  let vaultReadError: unknown = null;
   const firstSecret = async (names: string[], envFallback: string): Promise<string> => {
     for (const name of names) {
       try {
         const value = await fetchSecret(name);
         if (value) return value.trim();
-      } catch {
-        // continue to next name
+      } catch (err) {
+        if (!isSecretNotFound(err)) {
+          // az login expired, network, or permission problem — don't swallow it
+          vaultReadError = err;
+        }
+        // otherwise: this name just doesn't exist — continue to the next candidate
       }
     }
     return envFallback || '';
@@ -144,6 +151,23 @@ export async function getServiceFusionSecrets(): Promise<ServiceFusionSecrets> {
     clientId,
     clientSecret,
   };
+
+  // FAIL CLOSED: never hand Service Fusion blank credentials. If we couldn't assemble a
+  // valid id + secret, throw a clear, actionable error HERE instead of letting an empty
+  // credential reach Service Fusion (which rejects it with a misleading 401 invalid_client).
+  if (!secrets.clientId || !secrets.clientSecret) {
+    const message =
+      'Service Fusion credentials could not be read from Key Vault. Most likely the Azure ' +
+      'CLI login expired (a password reset or session revoke does it) — fix is `az login` ' +
+      'then restart the MCP server. Full steps: SF MCP Self-Recovery Runbook ' +
+      '(reference_sf_recovery_runbook.md). This is an Ash / infrastructure task — not a ' +
+      'Service Fusion or billing problem, and not something the office side needs to fix.';
+    throw new Error(
+      vaultReadError
+        ? `${message} (underlying vault read failure: ${describeError(vaultReadError)})`
+        : message
+    );
+  }
 
   cachedSecrets.serviceFusion = secrets;
   return secrets;
@@ -269,6 +293,30 @@ export async function getOpenAIApiKey(): Promise<string> {
 // =============================================================================
 // Utilities
 // =============================================================================
+
+/**
+ * True when a Key Vault error means "this secret name doesn't exist" (HTTP 404).
+ * Expected while probing a list of candidate names — these should NOT fail closed.
+ */
+function isSecretNotFound(err: unknown): boolean {
+  const e = err as { statusCode?: number; code?: string };
+  return e?.statusCode === 404 || e?.code === 'SecretNotFound';
+}
+
+/**
+ * Render an error for an error message WITHOUT exposing any secret values — only
+ * error metadata (name, code, HTTP status, message).
+ */
+function describeError(err: unknown): string {
+  const e = err as { name?: string; code?: string; statusCode?: number; message?: string };
+  const parts = [
+    e?.name,
+    e?.code,
+    typeof e?.statusCode === 'number' ? `HTTP ${e.statusCode}` : undefined,
+    e?.message,
+  ].filter(Boolean);
+  return parts.length ? parts.join(' | ') : String(err);
+}
 
 export function clearSecretCache(): void {
   cachedSecrets = {};
