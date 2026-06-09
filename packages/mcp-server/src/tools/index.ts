@@ -138,7 +138,13 @@ function createJobsTools(client: ServiceFusionClient): Tool[] {
       name: 'servicefusion_create_job',
       description: 'Create a new job (requires approval)',
       inputSchema: z.object({
-        customer_id: z.number().describe('Customer ID (required)'),
+        customer_name: z
+          .string()
+          .describe(
+            'Customer display name exactly as it appears in Service Fusion (e.g. "Sean Gullick"). ' +
+              'Service Fusion is name-keyed and does NOT accept customer_id on create — it is a read-only field ' +
+              '(422 otherwise). Use servicefusion_search_customers first to confirm the exact name.'
+          ),
         description: z.string().optional(),
         status: z.string().optional(),
       }),
@@ -196,7 +202,13 @@ function createEstimatesTools(client: ServiceFusionClient): Tool[] {
       name: 'servicefusion_create_estimate',
       description: 'Create a new estimate (requires approval)',
       inputSchema: z.object({
-        customer_id: z.number().describe('Customer ID'),
+        customer_name: z
+          .string()
+          .describe(
+            'Customer display name exactly as it appears in Service Fusion (e.g. "Sean Gullick"). ' +
+              'Service Fusion is name-keyed and does NOT accept customer_id on create — it is a read-only field ' +
+              '(422 otherwise). Use servicefusion_search_customers first to confirm the exact name.'
+          ),
         description: z.string().optional(),
       }),
       requiresApproval: true,
